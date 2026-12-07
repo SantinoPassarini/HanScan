@@ -10,6 +10,11 @@ namespace HanScan.Capture
         private const int ClipboardRetryCount = 5;
         private const int ClipboardRetryDelayMilliseconds = 100;
 
+        // Tesseract trabaja mejor con 300 DPI. Si el PNG conserva el DPI de la
+        // imagen original (por ejemplo 72 u 96), Tesseract reescala la captura
+        // y en algunos casos no detecta el texto.
+        private const int TesseractRecommendedDpi = 300;
+
         /// <summary>
         /// Devuelve la ruta de un PNG temporal con la imagen actual del portapapeles,
         /// o null si el portapapeles no contiene ninguna imagen.
@@ -23,6 +28,11 @@ namespace HanScan.Capture
             var tempPath = Path.Combine(
                 Path.GetTempPath(),
                 $"hanscan-{Guid.NewGuid():N}.png");
+
+            // Clipboard.GetImage() devuelve un Bitmap en la práctica; si algún día
+            // devolviera otro tipo de Image, se guarda sin tocar el DPI.
+            if (image is Bitmap bitmap)
+                bitmap.SetResolution(TesseractRecommendedDpi, TesseractRecommendedDpi);
 
             image.Save(tempPath, ImageFormat.Png);
             return tempPath;

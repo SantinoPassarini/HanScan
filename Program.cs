@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Windows.Forms;
 using HanScan.Capture;
 using HanScan.OCR;
 
@@ -10,6 +11,9 @@ namespace HanScan
             Uso:
               dotnet run -- ocr <imagen> [opciones]
               dotnet run -- clipboard [opciones]
+              dotnet run -- listen [opciones]
+
+            El comando listen queda escuchando el portapapeles hasta Ctrl+C.
 
             Opciones:
               --psm <1-13>        Modo de segmentación de Tesseract (default: 3)
@@ -24,6 +28,8 @@ namespace HanScan
               dotnet run -- ocr "C:\ruta\imagen.jpg" --psm 6 --raw
               dotnet run -- clipboard
               dotnet run -- clipboard --psm 6 --raw
+              dotnet run -- listen
+              dotnet run -- listen --psm 7
             """;
 
         [STAThread] // El portapapeles de Windows requiere un hilo STA
@@ -49,7 +55,8 @@ namespace HanScan
                 {
                     "ocr" => RunOcr(args[1..]), // Llama a RunOcr salteandose el primer argumento
                     "clipboard" => RunClipboard(args[1..]), // OCR sobre la imagen actual del portapapeles
-                    _ => Error($"Comando desconocido: {args[0]}. Usá --help para ver las opciones."), // Algo distinto a "ocr" es un error
+                    "listen" => RunListen(args[1..]), // Escucha el portapapeles hasta Ctrl+C
+                    _ => Error($"Comando desconocido: {args[0]}. Usá --help para ver las opciones."), // Algo distinto es un error
                 };
             }
             catch (Exception ex) // Captura excepcion no esperada
@@ -60,14 +67,30 @@ namespace HanScan
 
         private static int RunOcr(string[] args)
         {
-            if (args.Length == 0)
+            var options = ParseOcrOptions(args, out var helpRequested);
+            if (options is null)
+                return 1;
+
+            if (helpRequested)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            if (options.ImagePath is null)
                 return Error("Falta la ruta de la imagen. Usá: ocr <imagen>");
 
-            string? imagePath = null;
-            var pageSegmentationMode = OcrService.DefaultPageSegmentationMode;
-            var language = "kor";
-            string? tesseractPath = null;
-            var raw = false;
+            return RecognizeImage(options.ImagePath, options);
+        }
+
+        /// <summary>
+        /// Lee las opciones compartidas por los comandos ocr, clipboard y listen.
+        /// Devuelve null si hubo un error (ya mostrado) y marca helpRequested si pidieron ayuda.
+        /// </summary>
+        private static OcrOptions? ParseOcrOptions(string[] args, out bool helpRequested)
+        {
+            helpRequested = false;
+            var options = new OcrOptions();
 
             for (var i = 0; i < args.Length; i++)
             {
@@ -75,55 +98,79 @@ namespace HanScan
                 {
                     case "--psm":
                         if (++i >= args.Length ||
-                            !int.TryParse(args[i], out pageSegmentationMode) ||
+                            !int.TryParse(args[i], out var pageSegmentationMode) ||
                             pageSegmentationMode is < 1 or > 13)
                         {
-                            return Error("--psm requiere un número entre 1 y 13.");
+                            Error("--psm requiere un número entre 1 y 13.");
+                            return null;
                         }
 
+                        options.PageSegmentationMode = pageSegmentationMode;
                         break;
 
                     case "--lang": // Si se declara --lang yno encuentra el idioma, muestra error
                         if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]))
-                            return Error("--lang requiere un idioma, por ejemplo: kor");
+                        {
+                            Error("--lang requiere un idioma, por ejemplo: kor");
+                            return null;
+                        }
 
-                        language = args[i];
+                        options.Language = args[i];
                         break;
 
                     case "--tesseract": // Si se declara --tesseract y no encuentra la ruta, muestra error
                         if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]))
-                            return Error("--tesseract requiere una ruta.");
+                        {
+                            Error("--tesseract requiere una ruta.");
+                            return null;
+                        }
 
-                        tesseractPath = args[i];
+                        options.TesseractPath = args[i];
                         break;
 
                     case "--raw": // Si encuentra --raw, cambia el booleano
-                        raw = true;
+                        options.Raw = true;
                         break;
 
                     case "-h": // si encuentra ayuda, muestra la ayuda y termina con exito
                     case "--help":
-                        Console.WriteLine(Usage);
-                        return 0;
+                        helpRequested = true;
+                        return options;
 
                     default: // Si encuentra un argumento que no es una bandera conocida
                         if (args[i].StartsWith('-'))
-                            return Error($"Opción desconocida: {args[i]}");
+                        {
+                            Error($"Opción desconocida: {args[i]}");
+                            return null;
+                        }
 
-                        if (imagePath is not null)
-                            return Error("Solo se puede procesar una imagen por vez.");
+                        if (options.ImagePath is not null)
+                        {
+                            Error("Solo se puede procesar una imagen por vez.");
+                            return null;
+                        }
 
-                        imagePath = args[i];
+                        options.ImagePath = args[i];
                         break;
                 }
             }
 
-            if (imagePath is null)
-                return Error("Falta la ruta de la imagen. Usá: ocr <imagen>");
+            return options;
+        }
 
-            var ocr = new OcrService(tesseractPath, language);
-            var text = ocr.Recognize(imagePath, pageSegmentationMode);
-            var output = raw ? text.Trim() : HangulTextNormalizer.Normalize(text);
+        /// <summary>
+        /// Corre Tesseract sobre una imagen y muestra el resultado en consola.
+        /// </summary>
+        private static int RecognizeImage(string imagePath, OcrOptions options)
+        {
+            var ocr = new OcrService(options.TesseractPath, options.Language);
+            return RecognizeImage(imagePath, ocr, options);
+        }
+
+        private static int RecognizeImage(string imagePath, OcrService ocr, OcrOptions options)
+        {
+            var text = ocr.Recognize(imagePath, options.PageSegmentationMode);
+            var output = options.Raw ? text.Trim() : HangulTextNormalizer.Normalize(text);
 
             if (string.IsNullOrWhiteSpace(output))
             {
@@ -172,12 +219,93 @@ namespace HanScan
             }
         }
 
+        /// <summary>
+        /// Queda escuchando los cambios del portapapeles hasta Ctrl+C.
+        /// Cada imagen nueva se procesa con el mismo pipeline que ocr.
+        /// </summary>
+        private static int RunListen(string[] args)
+        {
+            var options = ParseOcrOptions(args, out var helpRequested);
+            if (options is null)
+                return 1;
+
+            if (helpRequested)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            if (options.ImagePath is not null)
+            {
+                return Error(
+                    "El comando listen no acepta una imagen. " +
+                    "Solo procesa lo que se copia al portapapeles.");
+            }
+
+            // Una sola instancia para reutilizarla en cada captura.
+            // Si Tesseract no se encuentra, el constructor falla acá, antes de escuchar.
+            var ocr = new OcrService(options.TesseractPath, options.Language);
+
+            using var monitor = new ClipboardMonitor();
+            using var runner = new SequentialOcrRunner(
+                imagePath =>
+                {
+                    RecognizeImage(imagePath, ocr, options);
+                    Console.WriteLine(); // Separa un resultado del siguiente
+                },
+                ClipboardImageReader.TryDelete);
+
+            monitor.ClipboardImageAvailable += () => OnClipboardImageAvailable(runner);
+
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true; // No matamos el proceso de golpe: salimos por el message loop
+                monitor.RequestQuit();
+            };
+
+            Console.WriteLine("Escuchando el portapapeles. Hacé Win+Shift+S y el texto va a aparecer acá.");
+            Console.WriteLine("Ctrl+C para salir.");
+            Console.WriteLine();
+
+            Application.Run(new ApplicationContext());
+            return 0;
+        }
+
+        private static void OnClipboardImageAvailable(SequentialOcrRunner runner)
+        {
+            try
+            {
+                var tempPath = ClipboardImageReader.SaveCurrentImageToTempPng();
+                if (tempPath is null)
+                    return; // Había texto u otro formato: no es una captura.
+
+                runner.Enqueue(tempPath);
+            }
+            catch (Exception ex)
+            {
+                // Un error de lectura no debe cortar la escucha.
+                Console.Error.WriteLine($"Error: {ex.Message}");
+            }
+        }
+
         private static bool IsHelp(string arg) => arg is "-h" or "--help" or "help";
 
         private static int Error(string message)
         {
             Console.Error.WriteLine($"Error: {message}");
             return 1;
+        }
+
+        /// <summary>
+        /// Opciones compartidas por los comandos de OCR.
+        /// </summary>
+        private sealed class OcrOptions
+        {
+            public string? ImagePath { get; set; }
+            public int PageSegmentationMode { get; set; } = OcrService.DefaultPageSegmentationMode;
+            public string Language { get; set; } = "kor";
+            public string? TesseractPath { get; set; }
+            public bool Raw { get; set; }
         }
 
         private static void ConfigureConsoleEncoding()
