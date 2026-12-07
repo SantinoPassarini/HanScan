@@ -2,6 +2,7 @@
 using System.Windows.Forms;
 using HanScan.Capture;
 using HanScan.OCR;
+using HanScan.Translation;
 
 namespace HanScan
 {
@@ -12,25 +13,37 @@ namespace HanScan
               dotnet run -- ocr <imagen> [opciones]
               dotnet run -- clipboard [opciones]
               dotnet run -- listen [opciones]
+              dotnet run -- translate <texto> [--check]
 
             El comando listen queda escuchando el portapapeles hasta Ctrl+C.
+            El comando translate traduce un texto sin pasar por OCR.
+            La traducción usa Azure Translator; la configuración vive en
+            %APPDATA%\HanScan\settings.json.
 
             Opciones:
               --psm <1-13>        Modo de segmentación de Tesseract (default: 3)
               --lang <idioma>     Idioma de Tesseract (default: kor)
               --tesseract <ruta>  Ruta a tesseract.exe
-              --raw               Muestra el texto crudo, sin normalizar
+              --raw               Muestra el texto crudo, sin normalizar ni traducir
+              --no-translate      Muestra solo coreano y romanización
+              --check             Solo en translate: verifica la conexión con Azure
               -h, --help          Muestra esta ayuda
 
             Ejemplos:
               dotnet run -- ocr "C:\ruta\imagen.jpg"
               dotnet run -- ocr "C:\ruta\imagen.jpg" --psm 6
               dotnet run -- ocr "C:\ruta\imagen.jpg" --psm 6 --raw
+              dotnet run -- ocr "C:\ruta\imagen.jpg" --no-translate
               dotnet run -- clipboard
               dotnet run -- clipboard --psm 6 --raw
               dotnet run -- listen
               dotnet run -- listen --psm 7
+              dotnet run -- translate "나도 사랑해"
+              dotnet run -- translate --check
             """;
+
+        private const string RomanizationLabel = "Romanización";
+        private const string SpanishLabel = "Español";
 
         [STAThread] // El portapapeles de Windows requiere un hilo STA
         private static int Main(string[] args)
@@ -56,6 +69,7 @@ namespace HanScan
                     "ocr" => RunOcr(args[1..]), // Llama a RunOcr salteandose el primer argumento
                     "clipboard" => RunClipboard(args[1..]), // OCR sobre la imagen actual del portapapeles
                     "listen" => RunListen(args[1..]), // Escucha el portapapeles hasta Ctrl+C
+                    "translate" => RunTranslate(args[1..]), // Traduce un texto suelto, sin OCR
                     _ => Error($"Comando desconocido: {args[0]}. Usá --help para ver las opciones."), // Algo distinto es un error
                 };
             }
@@ -80,7 +94,8 @@ namespace HanScan
             if (options.ImagePath is null)
                 return Error("Falta la ruta de la imagen. Usá: ocr <imagen>");
 
-            return RecognizeImage(options.ImagePath, options);
+            using var translator = CreateAzureTranslator(options);
+            return RecognizeImage(options.ImagePath, options, translator);
         }
 
         /// <summary>
@@ -132,6 +147,10 @@ namespace HanScan
                         options.Raw = true;
                         break;
 
+                    case "--no-translate": // Solo coreano y romanización
+                        options.Translate = false;
+                        break;
+
                     case "-h": // si encuentra ayuda, muestra la ayuda y termina con exito
                     case "--help":
                         helpRequested = true;
@@ -159,27 +178,138 @@ namespace HanScan
         }
 
         /// <summary>
-        /// Corre Tesseract sobre una imagen y muestra el resultado en consola.
+        /// Corre Tesseract sobre una imagen y muestra coreano, romanización y traducción.
         /// </summary>
-        private static int RecognizeImage(string imagePath, OcrOptions options)
+        private static int RecognizeImage(string imagePath, OcrOptions options, AzureTranslator? translator)
         {
             var ocr = new OcrService(options.TesseractPath, options.Language);
-            return RecognizeImage(imagePath, ocr, options);
+            return RecognizeImage(imagePath, ocr, options, translator);
         }
 
-        private static int RecognizeImage(string imagePath, OcrService ocr, OcrOptions options)
+        private static int RecognizeImage(
+            string imagePath,
+            OcrService ocr,
+            OcrOptions options,
+            AzureTranslator? translator)
         {
             var text = ocr.Recognize(imagePath, options.PageSegmentationMode);
-            var output = options.Raw ? text.Trim() : HangulTextNormalizer.Normalize(text);
+            var korean = options.Raw ? text.Trim() : HangulTextNormalizer.Normalize(text);
 
-            if (string.IsNullOrWhiteSpace(output))
+            if (string.IsNullOrWhiteSpace(korean))
             {
                 Console.Error.WriteLine("No se detectó texto en la imagen.");
                 return 2;
             }
 
-            Console.WriteLine(output);
+            Console.WriteLine(korean);
+
+            // --raw es diagnóstico puro: no romaniza ni traduce.
+            if (options.Raw)
+                return 0;
+
+            Console.WriteLine($"{RomanizationLabel}: {Romanizer.ToLatin(korean)}");
+
+            // Solo se traduce si hay hangul: evita gastar cuota con basura del OCR.
+            if (translator is null || !HangulTextNormalizer.ContainsHangul(korean))
+                return 0;
+
+            try
+            {
+                var spanish = translator.TranslateAsync(korean).GetAwaiter().GetResult();
+                Console.WriteLine($"{SpanishLabel}: {spanish}");
+            }
+            catch (AzureTranslationException ex)
+            {
+                // Si falla la traducción, el OCR y la romanización no se pierden.
+                Console.Error.WriteLine($"No se pudo traducir: {ex.Message}");
+            }
+
             return 0;
+        }
+
+        /// <summary>
+        /// Crea el traductor de Azure si la traducción está activa y hay configuración.
+        /// Si falta la key, avisa una vez y se sigue sin traducir.
+        /// </summary>
+        private static AzureTranslator? CreateAzureTranslator(OcrOptions options)
+        {
+            if (options.Raw || !options.Translate)
+                return null;
+
+            var settings = TranslationSettings.TryLoad(out var error);
+            if (settings is null)
+            {
+                Console.Error.WriteLine($"Aviso: {error} Se muestra solo coreano y romanización.");
+                return null;
+            }
+
+            return new AzureTranslator(settings);
+        }
+
+        /// <summary>
+        /// Traduce un texto coreano sin pasar por OCR. Sirve para probar la
+        /// romanización y la conexión con Azure en segundos.
+        /// Con --check solo verifica que las credenciales funcionen.
+        /// </summary>
+        private static int RunTranslate(string[] args)
+        {
+            var check = false;
+            var words = new List<string>();
+
+            foreach (var arg in args)
+            {
+                switch (arg)
+                {
+                    case "--check":
+                        check = true;
+                        break;
+
+                    case "-h":
+                    case "--help":
+                        Console.WriteLine(Usage);
+                        return 0;
+
+                    default:
+                        if (arg.StartsWith('-'))
+                            return Error($"Opción desconocida: {arg}");
+
+                        words.Add(arg);
+                        break;
+                }
+            }
+
+            var text = string.Join(' ', words).Trim();
+            if (!check && text.Length == 0)
+                return Error("Falta el texto a traducir. Usá: translate \"나도 사랑해\"");
+
+            var settings = TranslationSettings.TryLoad(out var settingsError);
+            if (settings is null)
+                return Error(settingsError ?? "No se pudo cargar la configuración de Azure.");
+
+            var korean = check ? "안녕하세요" : text;
+
+            try
+            {
+                using var translator = new AzureTranslator(settings);
+                var translation = translator.TranslateAsync(korean).GetAwaiter().GetResult();
+
+                if (check)
+                {
+                    Console.WriteLine("Azure respondió correctamente.");
+                    Console.WriteLine($"{korean} → {translation}");
+                    return 0;
+                }
+
+                Console.WriteLine(korean);
+                Console.WriteLine($"{RomanizationLabel}: {Romanizer.ToLatin(korean)}");
+                Console.WriteLine($"{SpanishLabel}: {translation}");
+                return 0;
+            }
+            catch (AzureTranslationException ex)
+            {
+                Console.Error.WriteLine($"Error de Azure: {ex.Message}");
+                return 3;
+            }
         }
 
         /// <summary>
@@ -245,12 +375,13 @@ namespace HanScan
             // Una sola instancia para reutilizarla en cada captura.
             // Si Tesseract no se encuentra, el constructor falla acá, antes de escuchar.
             var ocr = new OcrService(options.TesseractPath, options.Language);
+            using var translator = CreateAzureTranslator(options);
 
             using var monitor = new ClipboardMonitor();
             using var runner = new SequentialOcrRunner(
                 imagePath =>
                 {
-                    RecognizeImage(imagePath, ocr, options);
+                    RecognizeImage(imagePath, ocr, options, translator);
                     Console.WriteLine(); // Separa un resultado del siguiente
                 },
                 ClipboardImageReader.TryDelete);
@@ -263,7 +394,7 @@ namespace HanScan
                 monitor.RequestQuit();
             };
 
-            Console.WriteLine("Escuchando el portapapeles. Hacé Win+Shift+S y el texto va a aparecer acá.");
+            Console.WriteLine("Escuchando el portapapeles. Hacé Win+Shift+S y el resultado va a aparecer acá.");
             Console.WriteLine("Ctrl+C para salir.");
             Console.WriteLine();
 
@@ -306,6 +437,7 @@ namespace HanScan
             public string Language { get; set; } = "kor";
             public string? TesseractPath { get; set; }
             public bool Raw { get; set; }
+            public bool Translate { get; set; } = true;
         }
 
         private static void ConfigureConsoleEncoding()

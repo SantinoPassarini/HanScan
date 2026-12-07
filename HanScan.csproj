@@ -8,4 +8,8 @@
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Romanization.NET" Version="0.9.5" />
+  </ItemGroup>
+
 </Project>
