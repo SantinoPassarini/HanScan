@@ -9,6 +9,14 @@ namespace HanScan.OCR
     {
         public const int DefaultPageSegmentationMode = 3;
 
+        /// <summary>
+        /// Una línea se considera ruido solo si *todas* sus palabras quedaron
+        /// por debajo de este umbral. Así no se borran sílabas reales que
+        /// Tesseract leyó con poca confianza dentro de una línea buena
+        /// (por ejemplo, un "떡" con 18 dentro de "떡볶이나").
+        /// </summary>
+        private const double LowConfidenceThreshold = 50.0;
+
         private readonly string _tesseractPath;
         private readonly string _language;
 
@@ -24,7 +32,7 @@ namespace HanScan.OCR
 
         public string Language => _language;
 
-        public string Recognize(string imagePath, int pageSegmentationMode = DefaultPageSegmentationMode)
+        public OcrResult Recognize(string imagePath, int pageSegmentationMode = DefaultPageSegmentationMode)
         {
             if (string.IsNullOrWhiteSpace(imagePath))
                 throw new ArgumentException("Falta la ruta de la imagen.", nameof(imagePath));
@@ -39,38 +47,60 @@ namespace HanScan.OCR
                     pageSegmentationMode,
                     "El modo de segmentación (PSM) debe estar entre 1 y 13.");
 
+            // Tesseract escribe el texto y el TSV en archivos. Le damos una base
+            // única para poder generar ambos formatos en una sola pasada y no
+            // pagar dos veces el costo del OCR.
+            var outputBase = Path.Combine(Path.GetTempPath(), $"hanscan-ocr-{Guid.NewGuid():N}");
+            var textPath = outputBase + ".txt";
+            var tsvPath = outputBase + ".tsv";
+
+            try
+            {
+                RunTesseract(fullImagePath, outputBase, pageSegmentationMode);
+
+                if (!File.Exists(textPath))
+                    throw new InvalidOperationException("Tesseract no generó el archivo de texto esperado.");
+
+                var text = File.ReadAllText(textPath);
+                var lowConfidenceLines = File.Exists(tsvPath)
+                    ? ParseLowConfidenceLines(File.ReadAllText(tsvPath))
+                    : new HashSet<string>(StringComparer.Ordinal);
+
+                return new OcrResult(text, lowConfidenceLines);
+            }
+            finally
+            {
+                TryDelete(textPath);
+                TryDelete(tsvPath);
+            }
+        }
+
+        private void RunTesseract(string imagePath, string outputBase, int pageSegmentationMode)
+        {
             var startInfo = new ProcessStartInfo
             {
                 FileName = _tesseractPath,
                 UseShellExecute = false,
-                RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
-                StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                 StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             };
 
-            startInfo.ArgumentList.Add(fullImagePath);
-            startInfo.ArgumentList.Add("stdout");
+            startInfo.ArgumentList.Add(imagePath);
+            startInfo.ArgumentList.Add(outputBase);
             startInfo.ArgumentList.Add("-l");
             startInfo.ArgumentList.Add(_language);
             startInfo.ArgumentList.Add("--psm");
             startInfo.ArgumentList.Add(pageSegmentationMode.ToString(CultureInfo.InvariantCulture));
+            // Sin esto Tesseract separa cada sílaba hangul como si fuera una
+            // palabra ("그 래 서"). Con esto devuelve los espacios reales.
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("preserve_interword_spaces=1");
+            // Pedimos los dos formatos en la misma ejecución.
+            startInfo.ArgumentList.Add("txt");
+            startInfo.ArgumentList.Add("tsv");
 
             using var process = new Process { StartInfo = startInfo };
-            var standardOutput = new StringBuilder();
-            var standardError = new StringBuilder();
-
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                    standardOutput.AppendLine(e.Data);
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data is not null)
-                    standardError.AppendLine(e.Data);
-            };
 
             try
             {
@@ -84,20 +114,109 @@ namespace HanScan.OCR
                     ex);
             }
 
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            process.WaitForExit();
+            // No redirigimos stdout porque Tesseract ahora escribe a archivos.
+            // Leer stderr hasta el final evita dejar el pipe bloqueado.
+            var error = process.StandardError.ReadToEnd();
             process.WaitForExit();
 
             if (process.ExitCode != 0)
             {
-                var error = standardError.ToString().Trim();
+                var detail = error.Trim();
                 throw new InvalidOperationException(
                     $"Tesseract terminó con código {process.ExitCode}." +
-                    (string.IsNullOrEmpty(error) ? string.Empty : $" Detalle: {error}"));
+                    (string.IsNullOrEmpty(detail) ? string.Empty : $" Detalle: {detail}"));
+            }
+        }
+
+        /// <summary>
+        /// Lee el TSV y devuelve las claves de las líneas donde todas las
+        /// palabras tienen baja confianza. La clave es el texto de la línea sin
+        /// espacios, para poder compararla con el .txt (que sí trae espacios).
+        /// </summary>
+        private static IReadOnlySet<string> ParseLowConfidenceLines(string tsv)
+        {
+            var allLowByKey = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+            string? currentLineId = null;
+            var lineKey = new StringBuilder();
+            var lineAllLow = true;
+            var lineHasWords = false;
+
+            void FlushLine()
+            {
+                if (lineHasWords)
+                {
+                    var key = lineKey.ToString();
+                    allLowByKey[key] = allLowByKey.TryGetValue(key, out var previous)
+                        ? previous && lineAllLow
+                        : lineAllLow;
+                }
+
+                lineKey.Clear();
+                lineAllLow = true;
+                lineHasWords = false;
             }
 
-            return standardOutput.ToString();
+            foreach (var rawLine in tsv.Split('\n'))
+            {
+                var columns = rawLine.TrimEnd('\r').Split('\t');
+                if (columns.Length < 12 || columns[0] != "5")
+                    continue;
+
+                var word = columns[11];
+                if (word.Length == 0)
+                    continue;
+
+                if (!double.TryParse(
+                        columns[10],
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out var confidence))
+                {
+                    continue;
+                }
+
+                // Una línea del TSV se identifica por página, bloque, párrafo y
+                // número de línea. Los niveles superiores (página, bloque, etc.)
+                // no nos interesan.
+                var lineId = string.Join('\t', columns[1], columns[2], columns[3], columns[4]);
+                if (currentLineId is not null && lineId != currentLineId)
+                    FlushLine();
+
+                currentLineId = lineId;
+                lineKey.Append(OcrResult.LineKey(word));
+                lineHasWords = true;
+
+                if (confidence >= LowConfidenceThreshold)
+                    lineAllLow = false;
+            }
+
+            FlushLine();
+
+            var lowConfidenceLines = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var pair in allLowByKey)
+            {
+                if (pair.Value)
+                    lowConfidenceLines.Add(pair.Key);
+            }
+
+            return lowConfidenceLines;
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+                // Un temporal que no se pudo borrar no debe romper el resultado.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Idem: lo limpiará el sistema más adelante.
+            }
         }
 
         private static string NormalizeTesseractPath(string path)

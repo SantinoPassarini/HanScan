@@ -5,16 +5,20 @@ namespace HanScan.OCR
     internal static class HangulTextNormalizer
     {
         /// <summary>
-        /// Limpia la salida de Tesseract: colapsa espacios, une sílabas hangul
-        /// que el OCR separó, corrige espacios junto a puntuación y descarta
-        /// líneas compuestas solo por símbolos.
+        /// Limpia la salida de Tesseract: colapsa espacios, descarta líneas de
+        /// ruido y tokens sin letras en los bordes, y corrige espacios junto a
+        /// puntuación. Los espacios entre palabras se conservan porque Tesseract
+        /// corre con preserve_interword_spaces=1.
         /// </summary>
-        public static string Normalize(string text)
+        public static string Normalize(OcrResult result)
         {
-            if (string.IsNullOrWhiteSpace(text))
+            if (result is null)
+                throw new ArgumentNullException(nameof(result));
+
+            if (string.IsNullOrWhiteSpace(result.Text))
                 return string.Empty;
 
-            var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var lines = result.Text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
             var normalizedLines = new List<string>(lines.Length);
 
             foreach (var rawLine in lines)
@@ -23,10 +27,20 @@ namespace HanScan.OCR
                 if (line.Length == 0)
                     continue;
 
-                line = JoinSingleSyllableRuns(line);
-                line = FixPunctuationSpacing(line).Trim();
+                // Tesseract a veces inventa líneas enteras a partir de logos o
+                // marcas de agua ("로#", "싸느"). Si todas sus palabras salieron
+                // con poca confianza, es ruido y no aporta nada.
+                if (result.LowConfidenceLines.Contains(OcrResult.LineKey(line)))
+                    continue;
 
-                if (IsJunkLine(line))
+                // Sacar tokens sin letras de los bordes descarta prefijos como
+                // ". 300" o ". ." sin comerse un precio o un número entre texto.
+                line = StripEdgeNoiseTokens(line);
+                if (line.Length == 0)
+                    continue;
+
+                line = FixPunctuationSpacing(line).Trim();
+                if (line.Length == 0)
                     continue;
 
                 normalizedLines.Add(line);
@@ -59,40 +73,34 @@ namespace HanScan.OCR
             return builder.ToString().Trim();
         }
 
-        /// <summary>
-        /// Tesseract suele separar cada sílaba hangul como si fuera una palabra
-        /// ("그 래 서"). Unimos las secuencias de sílabas sueltas para acercarnos
-        /// al texto original. No reconstruye los límites reales entre palabras.
-        /// </summary>
-        private static string JoinSingleSyllableRuns(string line)
+        private static string StripEdgeNoiseTokens(string line)
         {
             var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length < 2)
-                return line;
 
-            var result = new List<string>(tokens.Length);
-            var index = 0;
+            var start = 0;
+            var end = tokens.Length - 1;
 
-            while (index < tokens.Length)
+            while (start <= end && !HasLetter(tokens[start]))
+                start++;
+
+            while (end >= start && !HasLetter(tokens[end]))
+                end--;
+
+            if (start > end)
+                return string.Empty;
+
+            return string.Join(' ', tokens[start..(end + 1)]);
+        }
+
+        private static bool HasLetter(string token)
+        {
+            foreach (var character in token)
             {
-                if (!IsSingleSyllable(tokens[index]))
-                {
-                    result.Add(tokens[index]);
-                    index++;
-                    continue;
-                }
-
-                var run = new StringBuilder();
-                while (index < tokens.Length && IsSingleSyllable(tokens[index]))
-                {
-                    run.Append(tokens[index]);
-                    index++;
-                }
-
-                result.Add(run.ToString());
+                if (char.IsLetter(character))
+                    return true;
             }
 
-            return string.Join(' ', result);
+            return false;
         }
 
         private static string FixPunctuationSpacing(string line)
@@ -118,23 +126,6 @@ namespace HanScan.OCR
 
             return withoutSpaceAfter.ToString();
         }
-
-        private static bool IsJunkLine(string line)
-        {
-            foreach (var character in line)
-            {
-                if (char.IsLetterOrDigit(character))
-                    return false;
-            }
-
-            return true;
-        }
-
-        private static bool IsSingleSyllable(string token) =>
-            token.Length == 1 && IsHangulSyllable(token[0]);
-
-        private static bool IsHangulSyllable(char character) =>
-            character is >= '\uAC00' and <= '\uD7A3';
 
         private static bool IsClosingPunctuation(char character) =>
             character is ',' or '.' or '!' or '?' or ':' or ';' or ')' or ']' or '}' or '»' or '”' or '’'

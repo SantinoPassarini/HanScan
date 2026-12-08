@@ -192,8 +192,8 @@ namespace HanScan
             OcrOptions options,
             AzureTranslator? translator)
         {
-            var text = ocr.Recognize(imagePath, options.PageSegmentationMode);
-            var korean = options.Raw ? text.Trim() : HangulTextNormalizer.Normalize(text);
+            var result = ocr.Recognize(imagePath, options.PageSegmentationMode);
+            var korean = options.Raw ? result.Text.Trim() : HangulTextNormalizer.Normalize(result);
 
             if (string.IsNullOrWhiteSpace(korean))
             {
