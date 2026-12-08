@@ -11,6 +11,7 @@ namespace HanScan.Recognition
     internal sealed class RecognitionPipeline
     {
         private readonly OcrService _ocr;
+        private readonly OcrAutoSelector _autoSelector;
         private readonly int _pageSegmentationMode;
         private readonly bool _raw;
         private readonly AzureTranslator? _translator;
@@ -22,6 +23,7 @@ namespace HanScan.Recognition
             AzureTranslator? translator)
         {
             _ocr = ocr;
+            _autoSelector = new OcrAutoSelector(ocr);
             _pageSegmentationMode = pageSegmentationMode;
             _raw = raw;
             _translator = translator;
@@ -29,7 +31,11 @@ namespace HanScan.Recognition
 
         public RecognitionResult Recognize(string imagePath)
         {
-            var ocrResult = _ocr.Recognize(imagePath, _pageSegmentationMode);
+            // PSM automático: prueba varios modos y se queda con el mejor.
+            // Cualquier otro valor fuerza una sola pasada con ese modo.
+            var ocrResult = _pageSegmentationMode == OcrService.AutoPageSegmentationMode
+                ? _autoSelector.Recognize(imagePath)
+                : _ocr.Recognize(imagePath, _pageSegmentationMode);
             var korean = _raw
                 ? ocrResult.Text.Trim()
                 : HangulTextNormalizer.Normalize(ocrResult);

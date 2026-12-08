@@ -25,7 +25,8 @@ namespace HanScan
             %APPDATA%\HanScan\settings.json.
 
             Opciones:
-              --psm <1-13>        Modo de segmentación de Tesseract (default: 3)
+              --psm <1-13>        Fuerza un modo de segmentación de Tesseract
+                                  (default: automático, prueba 3, 6, 7 y 8)
               --lang <idioma>     Idioma de Tesseract (default: kor)
               --tesseract <ruta>  Ruta a tesseract.exe
               --raw               Muestra el texto crudo, sin normalizar ni traducir
@@ -532,7 +533,7 @@ namespace HanScan
         private sealed class OcrOptions
         {
             public string? ImagePath { get; set; }
-            public int PageSegmentationMode { get; set; } = OcrService.DefaultPageSegmentationMode;
+            public int PageSegmentationMode { get; set; } = OcrService.AutoPageSegmentationMode;
             public string Language { get; set; } = "kor";
             public string? TesseractPath { get; set; }
             public bool Raw { get; set; }

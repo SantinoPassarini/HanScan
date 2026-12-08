@@ -8,10 +8,14 @@ namespace HanScan.OCR
     /// </summary>
     internal sealed class OcrResult
     {
-        public OcrResult(string text, IReadOnlySet<string> lowConfidenceLines)
+        public OcrResult(
+            string text,
+            IReadOnlySet<string> lowConfidenceLines,
+            double? meanHangulConfidence = null)
         {
             Text = text;
             LowConfidenceLines = lowConfidenceLines;
+            MeanHangulConfidence = meanHangulConfidence;
         }
 
         public string Text { get; }
@@ -20,6 +24,14 @@ namespace HanScan.OCR
         /// Claves de las líneas donde todas las palabras fueron poco confiables.
         /// </summary>
         public IReadOnlySet<string> LowConfidenceLines { get; }
+
+        /// <summary>
+        /// Confianza media de las palabras que contienen hangul, de 0 a 100.
+        /// Es null cuando el TSV no trae palabras (a veces Tesseract devuelve
+        /// texto pero ningún dato de confianza). El selector automático lo usa
+        /// para puntuar cada modo de segmentación.
+        /// </summary>
+        public double? MeanHangulConfidence { get; }
 
         /// <summary>
         /// Clave para comparar una línea del texto con su versión del TSV: sin

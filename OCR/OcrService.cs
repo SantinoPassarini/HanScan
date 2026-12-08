@@ -10,6 +10,12 @@ namespace HanScan.OCR
         public const int DefaultPageSegmentationMode = 3;
 
         /// <summary>
+        /// Valor centinela que le dice al pipeline que no use un PSM fijo:
+        /// pruebe varios y se quede con el mejor (ver <see cref="OcrAutoSelector"/>).
+        /// </summary>
+        public const int AutoPageSegmentationMode = 0;
+
+        /// <summary>
         /// Una línea se considera ruido solo si *todas* sus palabras quedaron
         /// por debajo de este umbral. Así no se borran sílabas reales que
         /// Tesseract leyó con poca confianza dentro de una línea buena
@@ -62,11 +68,17 @@ namespace HanScan.OCR
                     throw new InvalidOperationException("Tesseract no generó el archivo de texto esperado.");
 
                 var text = File.ReadAllText(textPath);
-                var lowConfidenceLines = File.Exists(tsvPath)
-                    ? ParseLowConfidenceLines(File.ReadAllText(tsvPath))
-                    : new HashSet<string>(StringComparer.Ordinal);
 
-                return new OcrResult(text, lowConfidenceLines);
+                IReadOnlySet<string> lowConfidenceLines = new HashSet<string>(StringComparer.Ordinal);
+                double? meanHangulConfidence = null;
+                if (File.Exists(tsvPath))
+                {
+                    var stats = ParseTsv(File.ReadAllText(tsvPath));
+                    lowConfidenceLines = stats.LowConfidenceLines;
+                    meanHangulConfidence = stats.MeanHangulConfidence;
+                }
+
+                return new OcrResult(text, lowConfidenceLines, meanHangulConfidence);
             }
             finally
             {
@@ -129,11 +141,13 @@ namespace HanScan.OCR
         }
 
         /// <summary>
-        /// Lee el TSV y devuelve las claves de las líneas donde todas las
-        /// palabras tienen baja confianza. La clave es el texto de la línea sin
-        /// espacios, para poder compararla con el .txt (que sí trae espacios).
+        /// Lee el TSV una sola vez y devuelve dos cosas: las claves de las
+        /// líneas donde todas las palabras tienen baja confianza (para
+        /// descartar ruido) y la confianza media de las palabras con hangul
+        /// (para el selector automático de PSM). La clave de línea es el texto
+        /// sin espacios, así "나 도" y "나도" cuentan como la misma línea.
         /// </summary>
-        private static IReadOnlySet<string> ParseLowConfidenceLines(string tsv)
+        private static TsvStats ParseTsv(string tsv)
         {
             var allLowByKey = new Dictionary<string, bool>(StringComparer.Ordinal);
 
@@ -141,6 +155,9 @@ namespace HanScan.OCR
             var lineKey = new StringBuilder();
             var lineAllLow = true;
             var lineHasWords = false;
+
+            var hangulConfidenceSum = 0.0;
+            var hangulWordCount = 0;
 
             void FlushLine()
             {
@@ -189,6 +206,13 @@ namespace HanScan.OCR
 
                 if (confidence >= LowConfidenceThreshold)
                     lineAllLow = false;
+
+                // La confianza -1 significa "sin dato"; no la promediamos.
+                if (confidence >= 0 && HasHangul(word))
+                {
+                    hangulConfidenceSum += confidence;
+                    hangulWordCount++;
+                }
             }
 
             FlushLine();
@@ -200,8 +224,27 @@ namespace HanScan.OCR
                     lowConfidenceLines.Add(pair.Key);
             }
 
-            return lowConfidenceLines;
+            double? meanHangulConfidence = hangulWordCount > 0
+                ? hangulConfidenceSum / hangulWordCount
+                : null;
+
+            return new TsvStats(lowConfidenceLines, meanHangulConfidence);
         }
+
+        private static bool HasHangul(string word)
+        {
+            foreach (var character in word)
+            {
+                if (character is >= '\uAC00' and <= '\uD7A3')
+                    return true;
+            }
+
+            return false;
+        }
+
+        private readonly record struct TsvStats(
+            IReadOnlySet<string> LowConfidenceLines,
+            double? MeanHangulConfidence);
 
         private static void TryDelete(string path)
         {
