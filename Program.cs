@@ -1,7 +1,9 @@
 ﻿using System.Text;
 using System.Windows.Forms;
 using HanScan.Capture;
+using HanScan.Gui;
 using HanScan.OCR;
+using HanScan.Recognition;
 using HanScan.Translation;
 
 namespace HanScan
@@ -13,9 +15,11 @@ namespace HanScan
               dotnet run -- ocr <imagen> [opciones]
               dotnet run -- clipboard [opciones]
               dotnet run -- listen [opciones]
+              dotnet run -- gui [opciones]
               dotnet run -- translate <texto> [--check]
 
             El comando listen queda escuchando el portapapeles hasta Ctrl+C.
+            El comando gui abre la ventana y escucha el portapapeles.
             El comando translate traduce un texto sin pasar por OCR.
             La traducción usa Azure Translator; la configuración vive en
             %APPDATA%\HanScan\settings.json.
@@ -38,6 +42,9 @@ namespace HanScan
               dotnet run -- clipboard --psm 6 --raw
               dotnet run -- listen
               dotnet run -- listen --psm 7
+              dotnet run -- gui
+              dotnet run -- gui --psm 6
+              dotnet run -- gui --no-translate
               dotnet run -- translate "나도 사랑해"
               dotnet run -- translate --check
             """;
@@ -69,6 +76,7 @@ namespace HanScan
                     "ocr" => RunOcr(args[1..]), // Llama a RunOcr salteandose el primer argumento
                     "clipboard" => RunClipboard(args[1..]), // OCR sobre la imagen actual del portapapeles
                     "listen" => RunListen(args[1..]), // Escucha el portapapeles hasta Ctrl+C
+                    "gui" => RunGui(args[1..]), // Ventana gráfica que escucha el portapapeles
                     "translate" => RunTranslate(args[1..]), // Traduce un texto suelto, sin OCR
                     _ => Error($"Comando desconocido: {args[0]}. Usá --help para ver las opciones."), // Algo distinto es un error
                 };
@@ -192,43 +200,34 @@ namespace HanScan
             OcrOptions options,
             AzureTranslator? translator)
         {
-            var result = ocr.Recognize(imagePath, options.PageSegmentationMode);
-            var korean = options.Raw ? result.Text.Trim() : HangulTextNormalizer.Normalize(result);
+            var pipeline = new RecognitionPipeline(
+                ocr,
+                options.PageSegmentationMode,
+                options.Raw,
+                translator);
+            var result = pipeline.Recognize(imagePath);
 
-            if (string.IsNullOrWhiteSpace(korean))
+            if (!result.HasText)
             {
-                Console.Error.WriteLine("No se detectó texto en la imagen.");
+                Console.Error.WriteLine(result.Error ?? "No se detectó texto en la imagen.");
                 return 2;
             }
 
-            // NFC recompone jamo separados (NFD) en sílabas reales. Sin esto,
-            // ni la romanización ni la traducción reconocen el texto.
-            if (!options.Raw)
-                korean = korean.Normalize(NormalizationForm.FormC);
-
-            Console.WriteLine(korean);
+            Console.WriteLine(result.Korean);
 
             // --raw es diagnóstico puro: no romaniza ni traduce.
             if (options.Raw)
                 return 0;
 
-            WriteRomanization(korean);
+            if (result.Romanization is not null)
+                Console.WriteLine($"{RomanizationLabel}: {result.Romanization}");
+            else
+                Console.Error.WriteLine("Aviso: no se pudo romanizar este texto.");
 
-            // Con al menos una letra alcanza: Azure traduce hangul, jamo,
-            // hanja o latín, y así no se manda solo ruido como ". 300".
-            if (translator is null || !HasLetter(korean))
-                return 0;
-
-            try
-            {
-                var spanish = translator.TranslateAsync(korean).GetAwaiter().GetResult();
-                Console.WriteLine($"{SpanishLabel}: {spanish}");
-            }
-            catch (AzureTranslationException ex)
-            {
-                // Si falla la traducción, el OCR y la romanización no se pierden.
-                Console.Error.WriteLine($"No se pudo traducir: {ex.Message}");
-            }
+            if (result.Spanish is not null)
+                Console.WriteLine($"{SpanishLabel}: {result.Spanish}");
+            else if (result.TranslationError is not null)
+                Console.Error.WriteLine($"No se pudo traducir: {result.TranslationError}");
 
             return 0;
         }
@@ -250,37 +249,100 @@ namespace HanScan
         }
 
         /// <summary>
-        /// Indica si el texto tiene al menos una letra de cualquier escritura.
-        /// Sirve para no gastar cuota con basura pura del OCR (". 300", "#$%").
-        /// </summary>
-        private static bool HasLetter(string text)
-        {
-            foreach (var character in text)
-            {
-                if (char.IsLetter(character))
-                    return true;
-            }
-
-            return false;
-        }
-
-        /// <summary>
         /// Crea el traductor de Azure si la traducción está activa y hay configuración.
         /// Si falta la key, avisa una vez y se sigue sin traducir.
         /// </summary>
         private static AzureTranslator? CreateAzureTranslator(OcrOptions options)
         {
+            var translator = TryCreateAzureTranslator(options, out var warning);
+            if (warning is not null)
+                Console.Error.WriteLine($"Aviso: {warning} Se muestra solo coreano y romanización.");
+
+            return translator;
+        }
+
+        /// <summary>
+        /// Igual que <see cref="CreateAzureTranslator"/> pero devuelve el motivo
+        /// en vez de escribirlo en la consola. La GUI lo muestra en la ventana.
+        /// </summary>
+        private static AzureTranslator? TryCreateAzureTranslator(
+            OcrOptions options,
+            out string? warning)
+        {
+            warning = null;
+
             if (options.Raw || !options.Translate)
                 return null;
 
             var settings = TranslationSettings.TryLoad(out var error);
             if (settings is null)
             {
-                Console.Error.WriteLine($"Aviso: {error} Se muestra solo coreano y romanización.");
+                warning = error;
                 return null;
             }
 
             return new AzureTranslator(settings);
+        }
+
+        /// <summary>
+        /// Abre la ventana de HanScan, que queda escuchando el portapapeles.
+        /// La X cierra todo: no hay bandeja ni hotkey propia.
+        /// </summary>
+        private static int RunGui(string[] args)
+        {
+            var options = ParseOcrOptions(args, out var helpRequested);
+            if (options is null)
+                return 1;
+
+            if (helpRequested)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            if (options.ImagePath is not null)
+            {
+                return Error(
+                    "El comando gui no acepta una imagen. " +
+                    "Las capturas se toman con Win+Shift+S y la ventana las detecta sola.");
+            }
+
+            if (options.Raw)
+                return Error("--raw es solo para los comandos de consola; no aplica a gui.");
+
+            var ocr = new OcrService(options.TesseractPath, options.Language);
+            using var translator = TryCreateAzureTranslator(options, out var translationWarning);
+
+            string? translationNote = null;
+            if (!options.Translate)
+                translationNote = "Traducción desactivada (--no-translate).";
+            else if (translator is null)
+                translationNote = translationWarning
+                    ?? "Traducción no disponible: revisá la key de Azure.";
+
+            try
+            {
+                // Deben llamarse antes de crear la primera ventana.
+                Application.SetHighDpiMode(HighDpiMode.SystemAware);
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+
+                Application.Run(new MainForm(
+                    ocr,
+                    translator,
+                    options.PageSegmentationMode,
+                    translationNote));
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    ex.Message,
+                    "HanScan",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return 1;
+            }
         }
 
         /// <summary>
