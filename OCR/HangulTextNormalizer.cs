@@ -119,21 +119,6 @@ namespace HanScan.OCR
             return withoutSpaceAfter.ToString();
         }
 
-        /// <summary>
-        /// Indica si el texto tiene al menos una sílaba hangul. Sirve para no
-        /// mandar a traducir basura del OCR (solo números o símbolos).
-        /// </summary>
-        public static bool ContainsHangul(string text)
-        {
-            foreach (var character in text)
-            {
-                if (IsHangulSyllable(character))
-                    return true;
-            }
-
-            return false;
-        }
-
         private static bool IsJunkLine(string line)
         {
             foreach (var character in line)

@@ -201,16 +201,22 @@ namespace HanScan
                 return 2;
             }
 
+            // NFC recompone jamo separados (NFD) en sílabas reales. Sin esto,
+            // ni la romanización ni la traducción reconocen el texto.
+            if (!options.Raw)
+                korean = korean.Normalize(NormalizationForm.FormC);
+
             Console.WriteLine(korean);
 
             // --raw es diagnóstico puro: no romaniza ni traduce.
             if (options.Raw)
                 return 0;
 
-            Console.WriteLine($"{RomanizationLabel}: {Romanizer.ToLatin(korean)}");
+            WriteRomanization(korean);
 
-            // Solo se traduce si hay hangul: evita gastar cuota con basura del OCR.
-            if (translator is null || !HangulTextNormalizer.ContainsHangul(korean))
+            // Con al menos una letra alcanza: Azure traduce hangul, jamo,
+            // hanja o latín, y así no se manda solo ruido como ". 300".
+            if (translator is null || !HasLetter(korean))
                 return 0;
 
             try
@@ -225,6 +231,37 @@ namespace HanScan
             }
 
             return 0;
+        }
+
+        /// <summary>
+        /// Imprime la romanización si la librería pudo calcularla. Si falla,
+        /// avisa y deja que la traducción siga su curso.
+        /// </summary>
+        private static void WriteRomanization(string korean)
+        {
+            var romanization = Romanizer.ToLatin(korean);
+            if (romanization is null)
+            {
+                Console.Error.WriteLine("Aviso: no se pudo romanizar este texto.");
+                return;
+            }
+
+            Console.WriteLine($"{RomanizationLabel}: {romanization}");
+        }
+
+        /// <summary>
+        /// Indica si el texto tiene al menos una letra de cualquier escritura.
+        /// Sirve para no gastar cuota con basura pura del OCR (". 300", "#$%").
+        /// </summary>
+        private static bool HasLetter(string text)
+        {
+            foreach (var character in text)
+            {
+                if (char.IsLetter(character))
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -286,7 +323,7 @@ namespace HanScan
             if (settings is null)
                 return Error(settingsError ?? "No se pudo cargar la configuración de Azure.");
 
-            var korean = check ? "안녕하세요" : text;
+            var korean = (check ? "안녕하세요" : text).Normalize(NormalizationForm.FormC);
 
             try
             {
@@ -301,7 +338,7 @@ namespace HanScan
                 }
 
                 Console.WriteLine(korean);
-                Console.WriteLine($"{RomanizationLabel}: {Romanizer.ToLatin(korean)}");
+                WriteRomanization(korean);
                 Console.WriteLine($"{SpanishLabel}: {translation}");
                 return 0;
             }
