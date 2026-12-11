@@ -1,15 +1,31 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
+
+    <ApplicationIcon>Assets\HanScan.ico</ApplicationIcon>
+
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>HanScan</Product>
+    <Company>Santino Passarini</Company>
+    <Authors>Santino Passarini</Authors>
+    <Description>Lee texto en hangul desde una captura y muestra coreano, romanización y traducción.</Description>
+    <Copyright>© 2026 Santino Passarini</Copyright>
+    <RepositoryUrl>https://github.com/SantinoPassarini/HanScan</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Romanization.NET" Version="0.9.5" />
+    <None Remove="Assets\HanScan.ico" />
+    <EmbeddedResource Include="Assets\HanScan.ico" LogicalName="HanScan.AppIcon.ico" />
   </ItemGroup>
 
 </Project>

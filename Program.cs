@@ -1,4 +1,6 @@
-﻿using System.Text;
+﻿using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using HanScan.Capture;
 using HanScan.Gui;
@@ -12,12 +14,15 @@ namespace HanScan
     {
         private const string Usage = """
             Uso:
-              dotnet run -- ocr <imagen> [opciones]
-              dotnet run -- clipboard [opciones]
-              dotnet run -- listen [opciones]
-              dotnet run -- gui [opciones]
-              dotnet run -- translate <texto> [--check]
+              HanScan.exe                          Abre la ventana
+              HanScan.exe ocr <imagen> [opciones]
+              HanScan.exe clipboard [opciones]
+              HanScan.exe listen [opciones]
+              HanScan.exe gui [opciones]
+              HanScan.exe translate <texto> [--check]
+              HanScan.exe --version
 
+            Sin argumentos abre la ventana y escucha el portapapeles.
             El comando listen queda escuchando el portapapeles hasta Ctrl+C.
             El comando gui abre la ventana y escucha el portapapeles.
             El comando translate traduce un texto sin pasar por OCR.
@@ -32,22 +37,25 @@ namespace HanScan
               --raw               Muestra el texto crudo, sin normalizar ni traducir
               --no-translate      Muestra solo coreano y romanización
               --check             Solo en translate: verifica la conexión con Azure
+              -v, --version       Muestra la versión
               -h, --help          Muestra esta ayuda
 
             Ejemplos:
-              dotnet run -- ocr "C:\ruta\imagen.jpg"
-              dotnet run -- ocr "C:\ruta\imagen.jpg" --psm 6
-              dotnet run -- ocr "C:\ruta\imagen.jpg" --psm 6 --raw
-              dotnet run -- ocr "C:\ruta\imagen.jpg" --no-translate
-              dotnet run -- clipboard
-              dotnet run -- clipboard --psm 6 --raw
-              dotnet run -- listen
-              dotnet run -- listen --psm 7
-              dotnet run -- gui
-              dotnet run -- gui --psm 6
-              dotnet run -- gui --no-translate
-              dotnet run -- translate "나도 사랑해"
-              dotnet run -- translate --check
+              HanScan.exe ocr "C:\ruta\imagen.jpg"
+              HanScan.exe ocr "C:\ruta\imagen.jpg" --psm 6
+              HanScan.exe ocr "C:\ruta\imagen.jpg" --psm 6 --raw
+              HanScan.exe ocr "C:\ruta\imagen.jpg" --no-translate
+              HanScan.exe clipboard
+              HanScan.exe clipboard --psm 6 --raw
+              HanScan.exe listen
+              HanScan.exe listen --psm 7
+              HanScan.exe gui
+              HanScan.exe gui --psm 6
+              HanScan.exe gui --no-translate
+              HanScan.exe translate "나도 사랑해"
+              HanScan.exe translate --check
+
+            En desarrollo, anteponé "dotnet run --" a cualquier comando.
             """;
 
         private const string RomanizationLabel = "Romanización";
@@ -56,20 +64,33 @@ namespace HanScan
         [STAThread] // El portapapeles de Windows requiere un hilo STA
         private static int Main(string[] args)
         {
-            ConfigureConsoleEncoding(); // Prepara la consola para soportar hangul
+            // Sin argumentos es una aplicación de escritorio: no hay consola
+            // que enganchar. Con argumentos, WinExe se engancha a la consola
+            // del proceso padre para que la CLI siga mostrando su salida.
+            var isGui = args.Length == 0;
+
+            if (!isGui)
+            {
+                AttachConsoleToParent();
+                ConfigureConsoleEncoding(); // Prepara la consola para soportar hangul
+                RedirectConsoleStreams();
+            }
 
             try
             {
-                if (args.Length == 0) // Si no hay argumentos
-                {
-                    Console.WriteLine(Usage); // Muestra la ayuda
-                    return 1; // Código de error
-                }
+                if (isGui) // Sin argumentos abre la ventana
+                    return RunGui(Array.Empty<string>());
 
                 if (IsHelp(args[0])) // Si el primer argumento es ayuda
                 {
                     Console.WriteLine(Usage); // Muestra la ayuda
                     return 0; // Código de éxito
+                }
+
+                if (IsVersion(args[0])) // --version no necesita consola gráfica
+                {
+                    Console.WriteLine($"HanScan {GetVersion()}");
+                    return 0;
                 }
 
                 return args[0].ToLowerInvariant() switch // Procesa el primer argumento
@@ -84,8 +105,44 @@ namespace HanScan
             }
             catch (Exception ex) // Captura excepcion no esperada
             {
-                return Error(ex.Message); // Muestra en rojo el mensaje de error y su código
+                // En modo ventana no hay consola: el error se muestra en un cuadro.
+                return isGui ? ShowGuiError(ex) : Error(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Se engancha a la consola del proceso que nos lanzó (cmd, PowerShell,
+        /// terminal). Si no hay ninguna, crea una para no perder la salida.
+        /// Es necesario porque el ejecutable es WinExe y no trae consola propia.
+        /// </summary>
+        private static void AttachConsoleToParent()
+        {
+            if (!AttachConsole(AttachParentProcess))
+                AllocConsole();
+        }
+
+        /// <summary>
+        /// Después de enganchar la consola, los streams estándar tienen que
+        /// apuntar a sus handles nuevos para que <see cref="Console"/> escriba
+        /// en la terminal del proceso padre.
+        /// </summary>
+        private static void RedirectConsoleStreams()
+        {
+            var stdout = Console.OpenStandardOutput();
+            var stderr = Console.OpenStandardError();
+
+            Console.SetOut(new StreamWriter(stdout) { AutoFlush = true });
+            Console.SetError(new StreamWriter(stderr) { AutoFlush = true });
+        }
+
+        private static int ShowGuiError(Exception ex)
+        {
+            MessageBox.Show(
+                ex.Message,
+                "HanScan",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return 1;
         }
 
         private static int RunOcr(string[] args)
@@ -521,11 +578,43 @@ namespace HanScan
 
         private static bool IsHelp(string arg) => arg is "-h" or "--help" or "help";
 
+        private static bool IsVersion(string arg) => arg is "-v" or "--version" or "version";
+
+        /// <summary>
+        /// Versión informativa del ensamblado, sin el sufijo de commit que
+        /// algunos SDK agregan después de "+".
+        /// </summary>
+        private static string GetVersion()
+        {
+            var assembly = typeof(Program).Assembly;
+            var informational = assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+                .InformationalVersion;
+
+            if (!string.IsNullOrWhiteSpace(informational))
+            {
+                var plus = informational.IndexOf('+');
+                return plus >= 0 ? informational[..plus] : informational;
+            }
+
+            return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        }
+
         private static int Error(string message)
         {
             Console.Error.WriteLine($"Error: {message}");
             return 1;
         }
+
+        private const int AttachParentProcess = -1;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AttachConsole(int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AllocConsole();
 
         /// <summary>
         /// Opciones compartidas por los comandos de OCR.
