@@ -1,0 +1,25 @@
+<Project Sdk="Azure.Functions.Sdk/1.1.0">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>HanScan.Proxy</RootNamespace>
+    <AssemblyName>HanScan.Proxy</AssemblyName>
+
+    <Version>1.0.0</Version>
+    <Product>HanScan Proxy</Product>
+    <Company>Santino Passarini</Company>
+    <Authors>Santino Passarini</Authors>
+    <Description>Proxy de traducción coreano a español para HanScan.</Description>
+    <Copyright>© 2026 Santino Passarini</Copyright>
+    <RepositoryUrl>https://github.com/SantinoPassarini/HanScan</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.52.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" Version="2.1.1" />
+  </ItemGroup>
+
+</Project>

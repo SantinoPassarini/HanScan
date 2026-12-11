@@ -14,13 +14,13 @@ namespace HanScan.Recognition
         private readonly OcrAutoSelector _autoSelector;
         private readonly int _pageSegmentationMode;
         private readonly bool _raw;
-        private readonly AzureTranslator? _translator;
+        private readonly ProxyTranslator? _translator;
 
         public RecognitionPipeline(
             OcrService ocr,
             int pageSegmentationMode,
             bool raw,
-            AzureTranslator? translator)
+            ProxyTranslator? translator)
         {
             _ocr = ocr;
             _autoSelector = new OcrAutoSelector(ocr);
@@ -57,7 +57,7 @@ namespace HanScan.Recognition
             string? spanish = null;
             string? translationError = null;
 
-            // Con al menos una letra alcanza: Azure traduce hangul, jamo,
+            // Con al menos una letra alcanza: el servicio traduce hangul, jamo,
             // hanja o latín, y así no se manda solo ruido como ". 300".
             if (_translator is not null && HasLetter(korean))
             {
@@ -65,7 +65,7 @@ namespace HanScan.Recognition
                 {
                     spanish = _translator.TranslateAsync(korean).GetAwaiter().GetResult();
                 }
-                catch (AzureTranslationException ex)
+                catch (TranslationException ex)
                 {
                     // Si falla la traducción, el OCR y la romanización no se pierden.
                     translationError = ex.Message;

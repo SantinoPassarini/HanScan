@@ -24,6 +24,7 @@ namespace HanScan.OCR
         private const double LowConfidenceThreshold = 50.0;
 
         private readonly string _tesseractPath;
+        private readonly string? _tessdataDir;
         private readonly string _language;
 
         public OcrService(string? tesseractPath = null, string language = "kor")
@@ -31,6 +32,7 @@ namespace HanScan.OCR
             _tesseractPath = string.IsNullOrWhiteSpace(tesseractPath)
                 ? ResolveTesseractPath()
                 : NormalizeTesseractPath(tesseractPath);
+            _tessdataDir = ResolveTessdataDir(_tesseractPath);
             _language = string.IsNullOrWhiteSpace(language) ? "kor" : language;
         }
 
@@ -104,6 +106,13 @@ namespace HanScan.OCR
             startInfo.ArgumentList.Add(_language);
             startInfo.ArgumentList.Add("--psm");
             startInfo.ArgumentList.Add(pageSegmentationMode.ToString(CultureInfo.InvariantCulture));
+            // En el ZIP portable Tesseract vive en una subcarpeta y no siempre
+            // encuentra su tessdata solo; se la indicamos explícitamente.
+            if (_tessdataDir is not null)
+            {
+                startInfo.ArgumentList.Add("--tessdata-dir");
+                startInfo.ArgumentList.Add(_tessdataDir);
+            }
             // Sin esto Tesseract separa cada sílaba hangul como si fuera una
             // palabra ("그 래 서"). Con esto devuelve los espacios reales.
             startInfo.ArgumentList.Add("-c");
@@ -278,6 +287,11 @@ namespace HanScan.OCR
 
         private static string ResolveTesseractPath()
         {
+            // Primero la copia que viaja en el ZIP portable, en tesseract\.
+            var bundled = FindBundledTesseract();
+            if (bundled is not null)
+                return bundled;
+
             var fromEnvironment = Environment.GetEnvironmentVariable("TESSERACT_PATH");
             if (!string.IsNullOrWhiteSpace(fromEnvironment) && File.Exists(fromEnvironment))
                 return Path.GetFullPath(fromEnvironment);
@@ -305,7 +319,42 @@ namespace HanScan.OCR
             }
 
             throw new FileNotFoundException(
-                "No se encontró tesseract.exe. Instalalo, agregalo al PATH o pasá la ruta con --tesseract <ruta>.");
+                "No se encontró tesseract.exe. Usá la copia incluida en la carpeta " +
+                "tesseract\\, agregalo al PATH o pasá la ruta con --tesseract <ruta>.");
+        }
+
+        /// <summary>
+        /// Tesseract que viaja dentro del ZIP, en la carpeta <c>tesseract\</c>
+        /// junto al ejecutable. En un publish single-file,
+        /// <see cref="AppContext.BaseDirectory"/> es la carpeta del .exe.
+        /// </summary>
+        private static string? FindBundledTesseract()
+        {
+            var baseDirectory = AppContext.BaseDirectory;
+            if (string.IsNullOrWhiteSpace(baseDirectory))
+                return null;
+
+            var candidate = Path.Combine(baseDirectory, "tesseract", "tesseract.exe");
+            return File.Exists(candidate) ? Path.GetFullPath(candidate) : null;
+        }
+
+        /// <summary>
+        /// Carpeta tessdata que acompaña al tesseract.exe resuelto (la del
+        /// bundle portable o la de una instalación normal). Si el usuario
+        /// definió TESSDATA_PREFIX, se respeta esa elección y no se pasa el
+        /// argumento.
+        /// </summary>
+        private static string? ResolveTessdataDir(string tesseractPath)
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TESSDATA_PREFIX")))
+                return null;
+
+            var directory = Path.GetDirectoryName(tesseractPath);
+            if (string.IsNullOrEmpty(directory))
+                return null;
+
+            var candidate = Path.Combine(directory, "tessdata");
+            return Directory.Exists(candidate) ? candidate : null;
         }
 
         private static string? FindOnPath(string fileName)

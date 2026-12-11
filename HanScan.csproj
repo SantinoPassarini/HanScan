@@ -20,6 +20,9 @@
     <Copyright>© 2026 Santino Passarini</Copyright>
     <RepositoryUrl>https://github.com/SantinoPassarini/HanScan</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+
+    <!-- El proxy es un proyecto aparte; que no lo compile el proyecto de HanScan. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);proxy/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

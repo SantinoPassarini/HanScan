@@ -3,6 +3,9 @@ bin/
 obj/
 .vs/
 
+# Release artifacts
+dist/
+
 # User-specific files
 *.user
 *.suo
@@ -22,3 +25,4 @@ Thumbs.db
 appsettings.local.json
 *.local.json
 .env
+local.settings.json

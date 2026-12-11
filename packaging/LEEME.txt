@@ -1,0 +1,55 @@
+HanScan
+=======
+
+HanScan lee texto en coreano (hangul) desde una captura de pantalla y muestra
+el texto reconocido, la romanización y la traducción al español en una sola
+ventana.
+
+CÓMO USARLO
+-----------
+
+1. Descomprimí este ZIP en cualquier carpeta. No hace falta instalador ni
+   permisos de administrador.
+2. Abrí HanScan.exe con doble clic.
+3. Capturá una frase con Win + Shift + S. HanScan detecta la imagen desde el
+   portapapeles y muestra el resultado.
+
+No hace falta instalar .NET ni Tesseract: ambos viajan dentro de esta carpeta.
+
+AVISO DE WINDOWS (SmartScreen)
+------------------------------
+
+Este ZIP no está firmado digitalmente. La primera vez que abras HanScan.exe,
+Windows puede mostrar el aviso "Windows protegió tu PC". Para continuar:
+
+  1. Hacé clic en "Más información".
+  2. Hacé clic en "Ejecutar de todas formas".
+
+Si Windows 11 tiene "Control de aplicaciones inteligentes" (Smart App Control)
+activado, puede bloquear la aplicación sin ofrecer esa opción. En ese caso hay
+que desactivar esa función o usar otro equipo.
+
+TRADUCCIÓN
+----------
+
+La traducción al español viene configurada de fábrica y no requiere ninguna
+clave. Si no hay conexión o el servicio no está disponible, HanScan igual
+muestra el texto en coreano y la romanización.
+
+ESTRUCTURA
+----------
+
+  HanScan.exe            Programa principal
+  tesseract\             Tesseract OCR incluido (no borrar)
+  tesseract\tessdata\    Modelos de idioma coreano, inglés y detección de
+                         orientación
+  LEEME.txt              Este archivo
+  LICENSE.txt            Licencia del código de HanScan (MIT)
+  THIRD-PARTY-NOTICES.txt Avisos de licencias de terceros
+
+LICENCIAS
+---------
+
+El código de HanScan está bajo la licencia MIT. Los componentes de terceros
+(Tesseract, Romanization.NET y el runtime de .NET) se detallan en
+THIRD-PARTY-NOTICES.txt.

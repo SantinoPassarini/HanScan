@@ -28,7 +28,7 @@ namespace HanScan.Gui
         private static readonly TimeSpan DuplicateHistoryWindow = TimeSpan.FromSeconds(3);
 
         private readonly OcrService _ocr;
-        private readonly AzureTranslator? _translator;
+        private readonly ProxyTranslator? _translator;
         private readonly int _pageSegmentationMode;
         private readonly string? _translationNote;
 
@@ -64,7 +64,7 @@ namespace HanScan.Gui
 
         public MainForm(
             OcrService ocr,
-            AzureTranslator? translator,
+            ProxyTranslator? translator,
             int pageSegmentationMode,
             string? translationNote)
         {
