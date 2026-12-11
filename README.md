@@ -24,7 +24,7 @@ herramientas (por ejemplo, el traductor de Google).
 
 ![Panel principal con el resultado](Assets/captura-panel-1.png)
 
-![Panel_principal_con_otro_resultado](Assets/captura-panel-2.png)
+![Panel principal con otro resultado](Assets/captura-panel-2.png)
 
 ![Historial de traducciones](Assets/captura-historial.png)
 
