@@ -12,8 +12,8 @@ resultado al instante, sin copiar y pegar entre páginas.
 
 ## Por qué existe
 
-Aprender coreano leyendo series, juegos o textos suele implicar tres pasos
-manuales: capturar, pasarlo por un OCR y después buscar la traducción. HanScan
+Aprender coreano leyendo subtítulos, manhwa, juegos o textos suele implicar tres pasos
+manuales: capturar, pasarlo a una Inteligencia Artificial y buscar la traducción. HanScan
 junta ese flujo en una ventana: escucha el portapapeles, reconoce el hangul,
 romaniza y traduce.
 
@@ -22,13 +22,11 @@ herramientas (por ejemplo, el traductor de Google).
 
 ## Capturas
 
-> Reemplazá estas imágenes por las tuyas en la carpeta `docs/`.
+![Panel principal con el resultado](Assets/captura-panel-1.png)
 
-![Panel principal con el resultado](docs/captura-panel.png)
+![Panel_principal_con_otro_resultado](Assets/captura-panel-2.png)
 
-![Historial de traducciones](docs/captura-historial.png)
-
-![Botones para copiar cada sección](docs/captura-copiar.png)
+![Historial de traducciones](Assets/captura-historial.png)
 
 ## Descarga
 
@@ -63,7 +61,7 @@ Portapapeles  ──►  ClipboardMonitor detecta la imagen
 OCR (Tesseract) ──►  PSM automático: prueba 3, 6, 7 y 8 y elige el mejor
         │
         ▼
-Normalización ──►  limpia ruido, arregla espacios y pasa a NFC
+Normalización ──►  limpia ruido, arregla espacios y pasa a NFC (Normalization Form C de Unicode)
         │
         ├──► Romanización local (Romanization.NET, sin internet)
         │
@@ -174,31 +172,6 @@ Opciones principales:
   limpiar la vista actual o vaciar todo el historial.
 - La **X** cierra la aplicación completa.
 
-## Publicar una release
-
-Desde la raíz del repositorio, con Tesseract instalado:
-
-```powershell
-.\publish.ps1
-```
-
-El script:
-
-- publica `HanScan.exe` self-contained para `win-x64` (single-file);
-- copia `tesseract.exe`, sus DLL y los modelos `kor`, `eng` y `osd` en
-  `tesseract\`;
-- agrega `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` y `LEEME.txt`;
-- genera `dist\HanScan-<versión>-win-x64.zip` y `dist\SHA256SUMS.txt`.
-
-Si Tesseract no está en una ubicación típica, pasá la carpeta:
-
-```powershell
-.\publish.ps1 -TesseractPath 'D:\Tesseract-OCR'
-```
-
-El perfil de publicación también está disponible en
-`Properties\PublishProfiles\win-x64.pubxml`.
-
 ## Limitaciones
 
 - El historial vive en memoria: al cerrar la app se pierde.
@@ -210,13 +183,6 @@ El perfil de publicación también está disponible en
   SmartScreen la primera vez.
 - El primer arranque del ejecutable puede tardar unos segundos porque el
   runtime self-contained se extrae a una carpeta temporal.
-
-## Estado
-
-MVP funcionando: GUI, historial, pausa, copiado por sección, PSM automático y
-traducción sin configuración para el usuario final. El empaquetado portable
-(`publish.ps1`) genera el ZIP con Tesseract incluido y las licencias. Pendiente:
-firma de código.
 
 ## Licencia
 
